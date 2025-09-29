@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"log"
+	"slices"
+	"sync"
 
 	maelstrom "github.com/jepsen-io/maelstrom/demo/go"
 )
@@ -11,6 +13,8 @@ func main() {
 	n := maelstrom.NewNode()
 
 	var messages []any
+	var messagesMu sync.Mutex
+	var neighbors []string
 
 	n.Handle("broadcast", func(msg maelstrom.Message) error {
 		// Unmarshal the message body as a loosely-typed map
@@ -19,14 +23,37 @@ func main() {
 			return err
 		}
 
-		log.Printf("Message body: %s", string(msg.Body))
+		message := body["message"]
+		messagesMu.Lock()
+
+		seen := false
+		if slices.Contains(messages, message) {
+			seen = true
+		}
+
+		if !seen {
+			messages = append(messages, message)
+			messagesMu.Unlock()
+
+			for _, neighbor := range neighbors {
+				n.Send(neighbor, map[string]any{
+					"type":    "broadcast",
+					"message": message,
+				})
+			}
+		} else {
+			messagesMu.Unlock()
+		}
 
 		response := map[string]any{
 			"type": "broadcast_ok",
 		}
-		messages = append(messages, body["message"])
 
 		return n.Reply(msg, response)
+	})
+
+	n.Handle("broadcast_ok", func(msg maelstrom.Message) error {
+		return nil
 	})
 
 	n.Handle("read", func(msg maelstrom.Message) error {
@@ -35,8 +62,6 @@ func main() {
 		if err := json.Unmarshal(msg.Body, &body); err != nil {
 			return err
 		}
-
-		log.Printf("topology Message body: %s", string(msg.Body))
 
 		// Update the message type to return back
 		body["type"] = "read_ok"
@@ -53,7 +78,15 @@ func main() {
 			return err
 		}
 
-		log.Printf("topology Message body: %s", string(msg.Body))
+		topology := body["topology"].(map[string]any)
+
+		if nodeNeighbors, ok := topology[n.ID()]; ok {
+			neighborsList := nodeNeighbors.([]any)
+			neighbors = make([]string, len(neighborsList))
+			for i, neighbor := range neighborsList {
+				neighbors[i] = neighbor.(string)
+			}
+		}
 
 		response := map[string]any{
 			"type": "topology_ok",
