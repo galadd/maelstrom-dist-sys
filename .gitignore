@@ -5,6 +5,6 @@
 maelstrom/
 
 !maelstrom-echo/store/echo/20250926T214208.929+0100/jepsen.log
-!maelstrom-broadcast/store/broadcast/20250929T123151.473+0100/jepsen.log
 !maelstrom-unique-ids/store/unique-ids/20250926T223432.463+0100/jepsen.log
-
+!maelstrom-broadcast/store/broadcast/20250929T123151.473+0100/jepsen.log
+!maelstrom-broadcast/store/broadcast/20250929T203238.603+0100/jepsen.log
