@@ -5,6 +5,7 @@ import (
 	"log"
 	"slices"
 	"sync"
+	"time"
 
 	maelstrom "github.com/jepsen-io/maelstrom/demo/go"
 )
@@ -15,6 +16,29 @@ func main() {
 	var messages []any
 	var messagesMu sync.Mutex
 	var neighbors []string
+
+	go func() {
+		ticker := time.NewTicker(1 * time.Second)
+		defer ticker.Stop()
+
+		for range ticker.C {
+			messagesMu.Lock()
+			currentMsgs := make([]any, len(messages))
+			copy(currentMsgs, messages)
+			messagesMu.Unlock()
+
+			for _, neighbor := range neighbors {
+				go func(dest string, msgs []any) {
+					for _, msg := range msgs {
+						n.Send(dest, map[string]any{
+							"type":    "broadcast",
+							"message": msg,
+						})
+					}
+				}(neighbor, currentMsgs)
+			}
+		}
+	}()
 
 	n.Handle("broadcast", func(msg maelstrom.Message) error {
 		// Unmarshal the message body as a loosely-typed map
