@@ -4,9 +4,8 @@ import (
 	"encoding/json"
 	"log"
 	"sort"
-
-	// "slices"
 	"sync"
+	"time"
 
 	maelstrom "github.com/jepsen-io/maelstrom/demo/go"
 )
@@ -18,6 +17,28 @@ func main() {
 	var messagesMu sync.Mutex
 	var neighbors []string
 	var seen = make(map[any]bool)
+
+	var pending = make(map[string][]any)
+	var pendingMu sync.Mutex
+
+	go func() {
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+
+		for range ticker.C {
+			pendingMu.Lock()
+			for node, msgs := range pending {
+				if len(msgs) > 0 {
+					n.Send(node, map[string]any{
+						"type":     "broadcast_batch",
+						"messages": msgs,
+					})
+					pending[node] = nil
+				}
+			}
+			pendingMu.Unlock()
+		}
+	}()
 
 	n.Handle("broadcast", func(msg maelstrom.Message) error {
 		// Unmarshal the message body as a loosely-typed map
@@ -33,21 +54,61 @@ func main() {
 		if !seen[message] {
 			seen[message] = true
 			messages = append(messages, message)
+			messagesMu.Unlock()
 
-			for _, neighbor := range neighbors {
-				if neighbor != sender {
-					n.Send(neighbor, map[string]any{
-						"type":    "broadcast",
-						"message": message,
-					})
+			pendingMu.Lock()
+			for _, node := range neighbors {
+				if node != sender {
+					if pending[node] == nil {
+						pending[node] = []any{}
+					}
+					pending[node] = append(pending[node], message)
 				}
 			}
+			pendingMu.Unlock()
+		} else {
+			messagesMu.Unlock()
 		}
-		messagesMu.Unlock()
 
 		return n.Reply(msg, map[string]any{
 			"type": "broadcast_ok",
 		})
+	})
+
+	n.Handle("broadcast_batch", func(msg maelstrom.Message) error {
+		var body map[string]any
+		if err := json.Unmarshal(msg.Body, &body); err != nil {
+			return err
+		}
+
+		msgs := body["messages"].([]any)
+		sender := msg.Src
+
+		messagesMu.Lock()
+		newMsgs := []any{}
+		for _, message := range msgs {
+			if !seen[message] {
+				seen[message] = true
+				messages = append(messages, message)
+				newMsgs = append(newMsgs, message)
+			}
+		}
+		messagesMu.Unlock()
+
+		if len(newMsgs) > 0 {
+			pendingMu.Lock()
+			for _, node := range neighbors {
+				if node != sender {
+					if pending[node] == nil {
+						pending[node] = []any{}
+					}
+					pending[node] = append(pending[node], newMsgs...)
+				}
+			}
+			pendingMu.Unlock()
+		}
+
+		return nil
 	})
 
 	n.Handle("broadcast_ok", func(msg maelstrom.Message) error {
@@ -83,6 +144,8 @@ func main() {
 		}
 		sort.Strings(allNodes)
 
+		log.Printf("All nodes sorted: %v", allNodes)
+
 		myIdx := -1
 		for i, node := range allNodes {
 			if node == n.ID() {
@@ -104,6 +167,8 @@ func main() {
 				neighbors = append(neighbors, allNodes[childIdx])
 			}
 		}
+
+		log.Printf("neighbors %v: ", neighbors)
 
 		return n.Reply(msg, map[string]any{
 			"type": "topology_ok",
