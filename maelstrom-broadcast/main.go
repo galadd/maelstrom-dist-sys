@@ -3,9 +3,10 @@ package main
 import (
 	"encoding/json"
 	"log"
-	"slices"
+	"sort"
+
+	// "slices"
 	"sync"
-	"time"
 
 	maelstrom "github.com/jepsen-io/maelstrom/demo/go"
 )
@@ -16,29 +17,7 @@ func main() {
 	var messages []any
 	var messagesMu sync.Mutex
 	var neighbors []string
-
-	go func() {
-		ticker := time.NewTicker(1 * time.Second)
-		defer ticker.Stop()
-
-		for range ticker.C {
-			messagesMu.Lock()
-			currentMsgs := make([]any, len(messages))
-			copy(currentMsgs, messages)
-			messagesMu.Unlock()
-
-			for _, neighbor := range neighbors {
-				go func(dest string, msgs []any) {
-					for _, msg := range msgs {
-						n.Send(dest, map[string]any{
-							"type":    "broadcast",
-							"message": msg,
-						})
-					}
-				}(neighbor, currentMsgs)
-			}
-		}
-	}()
+	var seen = make(map[any]bool)
 
 	n.Handle("broadcast", func(msg maelstrom.Message) error {
 		// Unmarshal the message body as a loosely-typed map
@@ -48,32 +27,27 @@ func main() {
 		}
 
 		message := body["message"]
+		sender := msg.Src
+
 		messagesMu.Lock()
-
-		seen := false
-		if slices.Contains(messages, message) {
-			seen = true
-		}
-
-		if !seen {
+		if !seen[message] {
+			seen[message] = true
 			messages = append(messages, message)
-			messagesMu.Unlock()
 
 			for _, neighbor := range neighbors {
-				n.Send(neighbor, map[string]any{
-					"type":    "broadcast",
-					"message": message,
-				})
+				if neighbor != sender {
+					n.Send(neighbor, map[string]any{
+						"type":    "broadcast",
+						"message": message,
+					})
+				}
 			}
-		} else {
-			messagesMu.Unlock()
 		}
+		messagesMu.Unlock()
 
-		response := map[string]any{
+		return n.Reply(msg, map[string]any{
 			"type": "broadcast_ok",
-		}
-
-		return n.Reply(msg, response)
+		})
 	})
 
 	n.Handle("broadcast_ok", func(msg maelstrom.Message) error {
@@ -103,20 +77,37 @@ func main() {
 		}
 
 		topology := body["topology"].(map[string]any)
+		allNodes := make([]string, 0)
+		for nodeID := range topology {
+			allNodes = append(allNodes, nodeID)
+		}
+		sort.Strings(allNodes)
 
-		if nodeNeighbors, ok := topology[n.ID()]; ok {
-			neighborsList := nodeNeighbors.([]any)
-			neighbors = make([]string, len(neighborsList))
-			for i, neighbor := range neighborsList {
-				neighbors[i] = neighbor.(string)
+		myIdx := -1
+		for i, node := range allNodes {
+			if node == n.ID() {
+				myIdx = i
+				break
 			}
 		}
 
-		response := map[string]any{
-			"type": "topology_ok",
+		neighbors = []string{}
+
+		if myIdx > 0 {
+			parentIdx := (myIdx - 1) / 5
+			neighbors = append(neighbors, allNodes[parentIdx])
 		}
 
-		return n.Reply(msg, response)
+		for i := 1; i <= 5; i++ {
+			childIdx := (myIdx * 5) + i
+			if childIdx < len(allNodes) {
+				neighbors = append(neighbors, allNodes[childIdx])
+			}
+		}
+
+		return n.Reply(msg, map[string]any{
+			"type": "topology_ok",
+		})
 	})
 
 	if err := n.Run(); err != nil {
