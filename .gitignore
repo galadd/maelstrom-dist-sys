@@ -12,3 +12,4 @@ maelstrom/
 !maelstrom-broadcast/store/broadcast/20251003T152018.250+0100/jepsen.log
 !maelstrom-broadcast/store/broadcast/20251003T223714.106+0100/jepsen.log
 !maelstrom-counter/store/g-counter/20251006T084924.439+0100/jepsen.log
+!maelstrom-kafka/store/kafka/20251006T141034.730+0100/jepsen.log
