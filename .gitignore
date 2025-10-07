@@ -15,3 +15,4 @@ maelstrom/
 !maelstrom-kafka/store/kafka/20251006T141034.730+0100/jepsen.log
 !maelstrom-kafka/store/kafka/20251007T125834.393+0100/jepsen.log
 !maelstrom-kafka/store/kafka/20251007T175948.196+0100/jepsen.log
+!maelstrom-txn/store/txn-rw-register/20251007T201624.455+0100/jepsen.log
